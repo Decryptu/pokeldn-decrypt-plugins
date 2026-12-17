@@ -31,26 +31,20 @@ OLD_BUILDS = (
     "emerald_switch_bpre_1_1.gba",
     *(f"emerald_switch_{code.lower()}_1_2.gba" for code in CARTRIDGES),
 )
-# Host cartridge &gSTWIStatus cached by the Switch wrapper at launch (holder+0x170):
-# English FireRed/LeafGreen place it at 0x030030E0; the eight European builds at 0x03003030
-# (gMain + 0xD60). Streamed Emerald must keep &gSTWIStatus at the host cartridge's address so
-# IntrSIO32's bkpt #0x52 hook reads the live pointer during wireless sessions.
-HOST_STWI_STATUS = {
-    "BPRE": 0x030030E0, "BPGE": 0x030030E0,
-    "BPRF": 0x03003030, "BPGF": 0x03003030,
-    "BPRD": 0x03003030, "BPGD": 0x03003030,
-    "BPRI": 0x03003030, "BPGI": 0x03003030,
-    "BPRS": 0x03003030, "BPGS": 0x03003030,
-}
-EMERALD_STWI_STATUS = 0x03007988
+# The application caches the cartridge's &gSTWIStatus at launch and its bkpt #0x52 hook reads the
+# STWI status through it: the literal of IntrSIO32 + 0x314's ldr, 0x03003030 in French FireRed and
+# LeafGreen (gMain + 0xD60, so 0x030030E0 in English). A streamed Emerald keeps the cartridge's
+# address or wireless finds the adapter and never exchanges a packet.
+HOST_STWI_STATUS = {code: 0x030030E0 if code.endswith("E") else 0x03003030 for code in CARTRIDGES}
+EMERALD_STWI_STATUS = 0x03007988                              # 69 literals in every Switch build
 EMERALD_STWI_REFS = 69
-# On English cartridges 0x030030E0 falls inside Emerald's gCurGlyph (0x030030B0..0x03003133);
-# relocate the full 0x84-byte struct to free IWRAM at 0x03007A00..0x03007A83.
+# 0x030030E0 lies inside Emerald's gCurGlyph; on English cartridges it moves into IntrMain_Buffer
+# (0x03002850..0x03003050), of which IntrMain uses the first 0x15C bytes [src/main.c:316].
 EMERALD_GLYPH_BASE = 0x030030B0
 EMERALD_GLYPH_SIZE = 0x84
-EMERALD_GLYPH_NEW = 0x03007A00
+EMERALD_GLYPH_NEW = 0x03002F00
 EMERALD_GLYPH_REFS = {0x030030B0: 25, 0x030030D0: 2, 0x030030F0: 2, 0x03003110: 1}
-EMERALD_CODE_END = 0x00300000
+EMERALD_CODE_END = 0x00300000                                 # past it, a matching word is data
 NEEDS_APP_CART = (0, 62, 0)                                   # the live blocks of every cartridge but BPRE
 PACING = ("--block-repeat", "1", "--inter-block-gap-frames", "8")
 NEEDS_APP = (0, 57, 1)                                        # keeps FireRed's copy on a second Emerald save
@@ -92,60 +86,62 @@ def emerald_rom(path):
 
 
 def _is_ldr_literal(rom, off):
-    """True iff an ARM or Thumb PC-relative LDR before `off` loads the 32-bit word at `off`."""
+    """True if a Thumb or ARM PC-relative LDR within reach loads the word at `off`."""
     for pc in range(max(0, off - 1024), off, 2):
-        h = struct.unpack_from("<H", rom, pc)[0]
-        if (h & 0xF800) == 0x4800 and (((pc + 4) & ~3) + ((h & 0xFF) << 2)) == off:
+        half = struct.unpack_from("<H", rom, pc)[0]
+        if half & 0xF800 == 0x4800 and ((pc + 4) & ~3) + ((half & 0xFF) << 2) == off:
             return True
-    for pc in range(max(0, off - 4096), off, 4):
-        w = struct.unpack_from("<I", rom, pc)[0]
-        if (w & 0x0F7F0000) == 0x051F0000:
-            imm = w & 0xFFF
-            if pc + 8 + (imm if (w >> 23) & 1 else -imm) == off:
+    for pc in range(max(0, off - 4104) & ~3, off, 4):
+        word = struct.unpack_from("<I", rom, pc)[0]
+        if word & 0x0F7F0000 == 0x051F0000:
+            imm = word & 0xFFF
+            if pc + 8 + (imm if word >> 23 & 1 else -imm) == off:
                 return True
     return False
 
 
+def _literals(rom, low, high):
+    """-> {value: [offsets]} of the code's literals in [low, high); ValueError on any other word."""
+    found = {}
+    for index, (word,) in enumerate(struct.iter_unpack("<I", rom[:EMERALD_CODE_END])):
+        if low <= word < high:
+            if not _is_ldr_literal(rom, index * 4):
+                raise ValueError(f"0x{word:08X} at 0x{index * 4:06X} is not an LDR literal")
+            found.setdefault(word, []).append(index * 4)
+    return found
+
+
+def _counted(found, expected):
+    got = {value: len(offsets) for value, offsets in found.items()}
+    if got != expected:
+        raise ValueError(f"expected literals {_hexes(expected)}, found {_hexes(got)}")
+
+
+def _hexes(counts):
+    return ", ".join(f"0x{value:08X} x{count}" for value, count in sorted(counts.items()))
+
+
 def align_stwi_status(rom, code):
-    """Move Emerald's &gSTWIStatus to the host cartridge's cached IWRAM address so wireless
-    (Mystery Gift, trade, Union Room) works after streaming without relaunching the app."""
+    """-> `rom`, a Switch Emerald build, with &gSTWIStatus at cartridge `code`'s address.
+    ValueError when the build's literals are not the ones counted here."""
     if len(rom) != 0x1000000 or rom[0xAC:0xB0] != b"BPEE" or rom[0xBC] != 0x0A:
-        raise ValueError("expected a 16 MB Switch Emerald build (BPEE rev 0x0A)")
+        raise ValueError("expected a 16 MB Switch Emerald build (BPEE, revision 10)")
     target = HOST_STWI_STATUS[code]
     out = bytearray(rom)
-
+    moves = {EMERALD_STWI_STATUS: target}
+    stwi = _literals(rom, EMERALD_STWI_STATUS, EMERALD_STWI_STATUS + 4)
+    _counted(stwi, {EMERALD_STWI_STATUS: EMERALD_STWI_REFS})
+    found = dict(stwi)
     if EMERALD_GLYPH_BASE <= target < EMERALD_GLYPH_BASE + EMERALD_GLYPH_SIZE:
-        for off in range(0, EMERALD_CODE_END, 4):
-            w = struct.unpack_from("<I", rom, off)[0]
-            if EMERALD_GLYPH_NEW <= w < EMERALD_GLYPH_NEW + EMERALD_GLYPH_SIZE and _is_ldr_literal(rom, off):
-                raise ValueError(f"relocation target 0x{w:08X} is already referenced")
-        glyph_refs = {addr: [] for addr in EMERALD_GLYPH_REFS}
-        for off in range(0, EMERALD_CODE_END, 4):
-            w = struct.unpack_from("<I", rom, off)[0]
-            if EMERALD_GLYPH_BASE <= w < EMERALD_GLYPH_BASE + EMERALD_GLYPH_SIZE:
-                if w not in glyph_refs or not _is_ldr_literal(rom, off):
-                    raise ValueError(f"unexpected gCurGlyph reference 0x{w:08X} at 0x{off:06X}")
-                glyph_refs[w].append(off)
-        for addr, expected in EMERALD_GLYPH_REFS.items():
-            if len(glyph_refs[addr]) != expected:
-                raise ValueError(f"expected {expected} refs to 0x{addr:08X}, got {len(glyph_refs[addr])}")
-        delta = EMERALD_GLYPH_NEW - EMERALD_GLYPH_BASE
-        for addr, offsets in glyph_refs.items():
-            packed = struct.pack("<I", addr + delta)
-            for off in offsets:
-                out[off:off + 4] = packed
-
-    stwi_refs = []
-    for off in range(0, EMERALD_CODE_END, 4):
-        if struct.unpack_from("<I", rom, off)[0] == EMERALD_STWI_STATUS:
-            if not _is_ldr_literal(rom, off):
-                raise ValueError(f"non-LDR gSTWIStatus word at 0x{off:06X}")
-            stwi_refs.append(off)
-    if len(stwi_refs) != EMERALD_STWI_REFS:
-        raise ValueError(f"expected {EMERALD_STWI_REFS} refs to 0x{EMERALD_STWI_STATUS:08X}, got {len(stwi_refs)}")
-    packed = struct.pack("<I", target)
-    for off in stwi_refs:
-        out[off:off + 4] = packed
+        if _literals(rom, EMERALD_GLYPH_NEW, EMERALD_GLYPH_NEW + EMERALD_GLYPH_SIZE):
+            raise ValueError(f"0x{EMERALD_GLYPH_NEW:08X} is already in use")
+        glyph = _literals(rom, EMERALD_GLYPH_BASE, EMERALD_GLYPH_BASE + EMERALD_GLYPH_SIZE)
+        _counted(glyph, EMERALD_GLYPH_REFS)
+        found.update(glyph)
+        moves.update({value: value - EMERALD_GLYPH_BASE + EMERALD_GLYPH_NEW for value in glyph})
+    for value, offsets in found.items():
+        for off in offsets:
+            struct.pack_into("<I", out, off, moves[value])
     return bytes(out)
 
 
@@ -163,7 +159,12 @@ def built_rom(path, folder, code="BPRE"):
     if not os.path.exists(target):
         print("Patching your Emerald ROM.", flush=True)
         with open(os.path.join(HERE, f"emerald_{code.lower()}.bps"), "rb") as handle:
-            rom = align_stwi_status(bps.apply(emerald_rom(path), handle.read()), code)
+            rom = bps.apply(emerald_rom(path), handle.read())
+        try:
+            rom = align_stwi_status(rom, code)
+        except ValueError as exc:
+            sys.exit(f"The patched Emerald is not the build this version knows ({exc}). "
+                     "Reinstall the plugin.")
         with open(target + ".part", "wb") as handle:
             handle.write(rom)
         os.replace(target + ".part", target)

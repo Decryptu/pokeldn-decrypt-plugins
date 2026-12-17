@@ -152,65 +152,70 @@ def test_a_cartridge_past_english_firered_needs_an_app_with_its_live_blocks(fold
     assert not calls
 
 
-def _synthetic_emerald_switch_rom():
-    """Minimal 16 MB BPEE rev 0x0A image with exact Thumb/ARM PC-relative LDR pools for
-    gCurGlyph (30 refs) and &gSTWIStatus (69 refs), plus a graphics coincidence past CODE_END."""
+def _switch_emerald():
+    """-> a 16 MB Switch Emerald image whose Thumb and ARM literal pools hold every gCurGlyph and
+    &gSTWIStatus literal the real build has, plus the [glyph sites], [STWI sites] and a matching
+    word past the code."""
     import struct
     rom = bytearray(0x1000000)
     rom[0xAC:0xB0] = b"BPEE"
     rom[0xBC] = 0x0A
-    cur = 0x1000
-    glyph_sites = []
-    for addr, count in swap.EMERALD_GLYPH_REFS.items():
+    at, glyph, stwi = 0x1000, [], []
+    for value, count in swap.EMERALD_GLYPH_REFS.items():
         for _ in range(count):
-            # Thumb: ldr r0, [pc, #0] (0x4800) at cur, literal at cur + 4
-            struct.pack_into("<HHI", rom, cur, 0x4800, 0x46C0, addr)
-            glyph_sites.append((cur + 4, addr))
-            cur += 8
-    stwi_sites = []
-    for i in range(swap.EMERALD_STWI_REFS):
-        if i % 2 == 0:
-            struct.pack_into("<HHI", rom, cur, 0x4800, 0x46C0, swap.EMERALD_STWI_STATUS)
-            stwi_sites.append(cur + 4)
-            cur += 8
+            struct.pack_into("<HHI", rom, at, 0x4800, 0x46C0, value)        # ldr r0, [pc, #0]
+            glyph.append((at + 4, value))
+            at += 8
+    for index in range(swap.EMERALD_STWI_REFS):
+        if index % 2:
+            struct.pack_into("<III", rom, at, 0xE59F3000, 0xE1A00000, swap.EMERALD_STWI_STATUS)
+            stwi.append(at + 8)                                           # ARM ldr r3, [pc, #0]
+            at += 12
         else:
-            # ARM: ldr r3, [pc, #0] (0xE59F3000) at cur, literal at cur + 8
-            struct.pack_into("<III", rom, cur, 0xE59F3000, 0xE1A00000, swap.EMERALD_STWI_STATUS)
-            stwi_sites.append(cur + 8)
-            cur += 12
-    # Coincidental bytes in graphics region past EMERALD_CODE_END must stay untouched
-    coincidence = swap.EMERALD_CODE_END + 0x100
-    struct.pack_into("<I", rom, coincidence, swap.EMERALD_STWI_STATUS)
-    return bytes(rom), glyph_sites, stwi_sites, coincidence
+            struct.pack_into("<HHI", rom, at, 0x4800, 0x46C0, swap.EMERALD_STWI_STATUS)
+            stwi.append(at + 4)
+            at += 8
+    data = swap.EMERALD_CODE_END + 0x100
+    struct.pack_into("<I", rom, data, swap.EMERALD_STWI_STATUS)
+    return bytes(rom), glyph, stwi, data
 
 
-def test_align_stwi_status_english_relocates_glyph_and_stwi():
+def _word(rom, off):
     import struct
-    rom, glyph_sites, stwi_sites, coincidence = _synthetic_emerald_switch_rom()
-    patched = swap.align_stwi_status(rom, "BPGE")
-    delta = swap.EMERALD_GLYPH_NEW - swap.EMERALD_GLYPH_BASE
-    for off, old in glyph_sites:
-        assert struct.unpack_from("<I", patched, off)[0] == old + delta
-    for off in stwi_sites:
-        assert struct.unpack_from("<I", patched, off)[0] == 0x030030E0
-    assert struct.unpack_from("<I", patched, coincidence)[0] == swap.EMERALD_STWI_STATUS
+    return struct.unpack_from("<I", rom, off)[0]
 
 
-def test_align_stwi_status_european_redirects_stwi_without_moving_glyph():
+def test_english_cartridges_get_the_status_pointer_where_the_glyph_was():
+    rom, glyph, stwi, data = _switch_emerald()
+    out = swap.align_stwi_status(rom, "BPGE")
+    assert all(_word(out, off) == value - 0x030030B0 + 0x03002F00 for off, value in glyph)
+    assert all(_word(out, off) == 0x030030E0 for off in stwi)
+    assert _word(out, data) == swap.EMERALD_STWI_STATUS
+
+
+def test_european_cartridges_move_the_status_pointer_only():
+    rom, glyph, stwi, data = _switch_emerald()
+    out = swap.align_stwi_status(rom, "BPRF")
+    assert all(_word(out, off) == value for off, value in glyph)
+    assert all(_word(out, off) == 0x03003030 for off in stwi)
+    assert _word(out, data) == swap.EMERALD_STWI_STATUS
+
+
+def test_the_glyph_moves_into_the_unused_tail_of_the_interrupt_buffer():
+    # IntrMain_Buffer is 0x03002850..0x03003050 and IntrMain fills its first 0x15C bytes; the
+    # European status pointer at 0x03003030 shares the tail, and the system stack starts at 0x03007E40.
+    end = swap.EMERALD_GLYPH_NEW + swap.EMERALD_GLYPH_SIZE
+    assert 0x03002850 + 0x15C <= swap.EMERALD_GLYPH_NEW and end <= 0x03003030
+
+
+def test_a_build_with_other_literals_is_refused():
     import struct
-    rom, glyph_sites, stwi_sites, coincidence = _synthetic_emerald_switch_rom()
-    patched = swap.align_stwi_status(rom, "BPRF")
-    for off, old in glyph_sites:
-        assert struct.unpack_from("<I", patched, off)[0] == old
-    for off in stwi_sites:
-        assert struct.unpack_from("<I", patched, off)[0] == 0x03003030
-    assert struct.unpack_from("<I", patched, coincidence)[0] == swap.EMERALD_STWI_STATUS
-
-
-def test_align_stwi_status_refuses_unexpected_count_or_non_ldr_word():
-    import struct
-    rom, _, stwi_sites, _ = _synthetic_emerald_switch_rom()
-    bad = bytearray(rom)
-    struct.pack_into("<I", bad, stwi_sites[0], 0)
-    with pytest.raises(ValueError, match="expected 69 refs"):
-        swap.align_stwi_status(bytes(bad), "BPGE")
+    rom, glyph, stwi, _ = _switch_emerald()
+    fewer = bytearray(rom)
+    struct.pack_into("<I", fewer, stwi[0], 0)
+    with pytest.raises(ValueError, match="x68"):
+        swap.align_stwi_status(bytes(fewer), "BPRF")
+    loose = bytearray(rom)
+    struct.pack_into("<I", loose, 0x800, 0x030030C0)                      # no LDR reaches it
+    with pytest.raises(ValueError, match="not an LDR literal"):
+        swap.align_stwi_status(bytes(loose), "BPRE")
