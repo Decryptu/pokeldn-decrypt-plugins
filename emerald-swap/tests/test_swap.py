@@ -91,6 +91,7 @@ def test_the_stream_builds_the_rom_once_from_a_zip_and_paces_as_retail_was_measu
     import types
     monkeypatch.setitem(__import__("sys").modules, "bps", types.SimpleNamespace(
         apply=lambda source, patch: built.append(source) or b"built"))
+    monkeypatch.setattr(swap, "align_stwi_status", lambda rom, code: rom)
     import pokeldn.panel
     monkeypatch.setattr(pokeldn.panel, "show", lambda *a, **k: None)
     for _ in range(2):
@@ -112,6 +113,7 @@ def test_an_update_never_streams_the_old_cached_build(folders, tmp_path, monkeyp
     (tmp_path / "e.gba").write_bytes(rom)
     import types
     monkeypatch.setitem(__import__("sys").modules, "bps", types.SimpleNamespace(apply=lambda s, p: b"new"))
+    monkeypatch.setattr(swap, "align_stwi_status", lambda rom, code: rom)
     assert open(swap.built_rom(str(tmp_path / "e.gba"), str(data)), "rb").read() == b"new"
     assert not (data / swap.OLD_BUILDS[0]).exists()
 
@@ -148,3 +150,72 @@ def test_a_cartridge_past_english_firered_needs_an_app_with_its_live_blocks(fold
     with pytest.raises(SystemExit, match="Update pokeldn to 0.62.0"):
         swap.main(["--step", "stream", "--emerald", str(tmp_path / "e.gba"), "--cartridge", "BPRF", "--agree"])
     assert not calls
+
+
+def _switch_emerald():
+    """-> a 16 MB Switch Emerald image whose Thumb and ARM literal pools hold every gCurGlyph and
+    &gSTWIStatus literal the real build has, plus the [glyph sites], [STWI sites] and a matching
+    word past the code."""
+    import struct
+    rom = bytearray(0x1000000)
+    rom[0xAC:0xB0] = b"BPEE"
+    rom[0xBC] = 0x0A
+    at, glyph, stwi = 0x1000, [], []
+    for value, count in swap.EMERALD_GLYPH_REFS.items():
+        for _ in range(count):
+            struct.pack_into("<HHI", rom, at, 0x4800, 0x46C0, value)        # ldr r0, [pc, #0]
+            glyph.append((at + 4, value))
+            at += 8
+    for index in range(swap.EMERALD_STWI_REFS):
+        if index % 2:
+            struct.pack_into("<III", rom, at, 0xE59F3000, 0xE1A00000, swap.EMERALD_STWI_STATUS)
+            stwi.append(at + 8)                                           # ARM ldr r3, [pc, #0]
+            at += 12
+        else:
+            struct.pack_into("<HHI", rom, at, 0x4800, 0x46C0, swap.EMERALD_STWI_STATUS)
+            stwi.append(at + 4)
+            at += 8
+    data = swap.EMERALD_CODE_END + 0x100
+    struct.pack_into("<I", rom, data, swap.EMERALD_STWI_STATUS)
+    return bytes(rom), glyph, stwi, data
+
+
+def _word(rom, off):
+    import struct
+    return struct.unpack_from("<I", rom, off)[0]
+
+
+def test_english_cartridges_get_the_status_pointer_where_the_glyph_was():
+    rom, glyph, stwi, data = _switch_emerald()
+    out = swap.align_stwi_status(rom, "BPGE")
+    assert all(_word(out, off) == value - 0x030030B0 + 0x03002F00 for off, value in glyph)
+    assert all(_word(out, off) == 0x030030E0 for off in stwi)
+    assert _word(out, data) == swap.EMERALD_STWI_STATUS
+
+
+def test_european_cartridges_move_the_status_pointer_only():
+    rom, glyph, stwi, data = _switch_emerald()
+    out = swap.align_stwi_status(rom, "BPRF")
+    assert all(_word(out, off) == value for off, value in glyph)
+    assert all(_word(out, off) == 0x03003030 for off in stwi)
+    assert _word(out, data) == swap.EMERALD_STWI_STATUS
+
+
+def test_the_glyph_moves_into_the_unused_tail_of_the_interrupt_buffer():
+    # IntrMain_Buffer is 0x03002850..0x03003050 and IntrMain fills its first 0x15C bytes; the
+    # European status pointer at 0x03003030 shares the tail, and the system stack starts at 0x03007E40.
+    end = swap.EMERALD_GLYPH_NEW + swap.EMERALD_GLYPH_SIZE
+    assert 0x03002850 + 0x15C <= swap.EMERALD_GLYPH_NEW and end <= 0x03003030
+
+
+def test_a_build_with_other_literals_is_refused():
+    import struct
+    rom, glyph, stwi, _ = _switch_emerald()
+    fewer = bytearray(rom)
+    struct.pack_into("<I", fewer, stwi[0], 0)
+    with pytest.raises(ValueError, match="x68"):
+        swap.align_stwi_status(bytes(fewer), "BPRF")
+    loose = bytearray(rom)
+    struct.pack_into("<I", loose, 0x800, 0x030030C0)                      # no LDR reaches it
+    with pytest.raises(ValueError, match="not an LDR literal"):
+        swap.align_stwi_status(bytes(loose), "BPRE")
