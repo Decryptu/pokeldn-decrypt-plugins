@@ -129,6 +129,35 @@ def test_a_second_emerald_save_needs_an_app_that_keeps_the_firered_copy(folders,
     assert folders[2]
 
 
+@pytest.mark.parametrize("argv, flag", [(["--step", "backup-emerald"], "--save-backup"),
+                                        (["--step", "back", "--firered-save", "F.sav"], "--save-restore")])
+def test_the_parts_inside_emerald_host_as_emerald_and_need_an_app_that_can(folders, monkeypatch, argv, flag):
+    import pokeldn.panel
+    monkeypatch.setattr(pokeldn.panel, "show", lambda *a, **k: None)
+    from pokeldn.frlg.gift import save_transfer
+    with monkeypatch.context() as older:
+        older.delattr(save_transfer, "restore_code_under_emerald")
+        with pytest.raises(SystemExit, match="Update pokeldn first"):
+            swap.main([*argv, "--keys", "K"])
+    assert not folders[2]
+    assert swap.main([*argv, "--keys", "K"]) == 0
+    sent = folders[2][0][1]
+    assert sent[sent.index("--version") + 1] == "emerald" and flag in sent
+
+
+def test_putting_firered_back_asks_for_the_save(folders):
+    with pytest.raises(SystemExit, match="Choose the FireRed save"):
+        swap.main(["--step", "back"])
+
+
+def test_a_backup_made_inside_emerald_does_not_open_the_stream(folders, tmp_path):
+    """It can hold no FireRed copy at all."""
+    folders[1].mkdir()
+    (folders[1] / "Emerald 2026-12-23 080000.sav").write_bytes(b"\0")
+    with pytest.raises(SystemExit, match="Back up the FireRed save"):
+        swap.main(["--step", "stream", "--emerald", str(tmp_path / "e.gba"), "--agree"])
+
+
 def test_a_rom_with_another_hash_is_refused_by_name(folders, tmp_path):
     (tmp_path / "e.gba").write_bytes(b"hack")
     with pytest.raises(SystemExit, match="USA, Europe"):

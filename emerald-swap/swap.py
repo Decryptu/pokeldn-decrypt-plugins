@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""The Emerald swap tool: a backup, an optional Emerald save, then the stream, each through
-bin/frlg_mg_host.py. Emerald comes from the player's ROM and the patch for the console's cartridge."""
+"""The Emerald swap tool: a backup, an optional Emerald save, the stream, then from inside Emerald a
+backup and the way back to the FireRed save, each through bin/frlg_mg_host.py. Emerald comes from the
+player's ROM and the patch for the console's cartridge."""
 import argparse
 import hashlib
 import os
@@ -55,9 +56,10 @@ WARNING = ("Emerald lasts until the game is closed. Its saves stay on the consol
 
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--step", choices=("backup", "save", "stream"), default="backup")
+    parser.add_argument("--step", choices=("backup", "save", "stream", "backup-emerald", "back"), default="backup")
     parser.add_argument("--keys", default="", help="prod.keys")
     parser.add_argument("--emerald-save", default="")
+    parser.add_argument("--firered-save", default="")
     parser.add_argument("--emerald", default="")
     parser.add_argument("--firered", default="")
     parser.add_argument("--cartridge", choices=tuple(CARTRIDGES), default="BPRE")
@@ -221,9 +223,16 @@ def check_app(needs=NEEDS_APP, why="this one can write over the FireRed save"):
         sys.exit(f"Update pokeldn to {'.'.join(map(str, needs))} first: {why}.")
 
 
-def session(args, *flags):
+def check_app_serves_emerald():
+    """Save sessions with a console that runs Emerald came after pokeldn 0.73.0."""
+    from pokeldn.frlg.gift import save_transfer
+    if not hasattr(save_transfer, "restore_code_under_emerald"):
+        sys.exit("Update pokeldn first: this one has no save backup or restore while Emerald runs.")
+
+
+def session(args, *flags, running="firered"):
     from pokeldn.plugins import run_launcher
-    return run_launcher("bin/frlg_mg_host.py", ["--live", "--keys", args.keys, "--version", "firered", *flags])
+    return run_launcher("bin/frlg_mg_host.py", ["--live", "--keys", args.keys, "--version", running, *flags])
 
 
 def backup(args, library, folder):
@@ -234,8 +243,30 @@ def backup(args, library, folder):
     return status
 
 
+def backup_from_emerald(args, library, folder):
+    check_app_serves_emerald()
+    path = os.path.join(library, f"Emerald {time.strftime('%Y-%m-%d %H%M%S')}.sav")
+    status = session(args, "--save-backup", path, "--save-resume-dir", os.path.join(folder, "partial-emerald"),
+                     running="emerald")
+    if status == 0:
+        print(f"Your Emerald save, and the FireRed save beside it, are in {path}. Part 2 takes this file.")
+    return status
+
+
+def back(args):
+    """The FireRed save beside Emerald's, from inside Emerald: FireRed loads it at the next launch."""
+    check_app_serves_emerald()
+    status = session(args, "--save-restore", args.firered_save, running="emerald")
+    if status == 0:
+        from pokeldn import panel
+        panel.show("swap", "Your FireRed save is back", [
+            "Close the game now, without saving in Emerald.",
+            "FireRed says the save file is corrupted, then loads your save: press A."], tone="ok")
+    return status
+
+
 def stream(args, library, folder):
-    if not any(name.endswith(".sav") for name in os.listdir(library)):
+    if not any(name.endswith(".sav") and not name.startswith("Emerald ") for name in os.listdir(library)):
         sys.exit("Back up the FireRed save first: choose part 1.")
     if args.cartridge != "BPRE":
         check_app(NEEDS_APP_CART, "this one streams only into English FireRed")
@@ -260,6 +291,12 @@ def main(argv=None):
     os.makedirs(library, exist_ok=True)
     if args.step == "backup":
         return backup(args, library, folder)
+    if args.step == "backup-emerald":
+        return backup_from_emerald(args, library, folder)
+    if args.step == "back":
+        if not args.firered_save:
+            sys.exit("Choose the FireRed save.")
+        return back(args)
     if args.step == "save":
         if not args.emerald_save:
             sys.exit("Choose the Emerald save.")
