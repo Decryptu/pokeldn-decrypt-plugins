@@ -3,6 +3,8 @@ server's flow in pokeldn docs/sv_raid.md (The server's flow): 30 frames a second
 stations' messages are read, then one job runs; on a frame with no job the per-frame machine checks the
 battle timer and the boss's time triggers or steps the per-slot readers, and the first posted request
 starts (a raid action first)."""
+import random
+
 from raidbattle import messages
 
 FPS = 30
@@ -95,18 +97,19 @@ class Server:
     rounds are built (raidbattle.rounds), with the boss's raid actions, faints and the battle timer."""
 
     def __init__(self, bootstrap, partners, rounds=None, start_body=None):
-        from raidbattle import battlers, start
+        from raidbattle import battlers, lenient, start
         from raidbattle import rounds as built
         self.battle = None
         if rounds is None:
-            battle = self.battle = battlers.battle(bootstrap, partners)
-            rounds = lambda slot, command, server: built.build(battle, slot, command)
+            battle = self.battle = lenient.opened(bootstrap, partners)
+            rounds = lambda slot, command, server: lenient.served(built.build, battle, slot, command)
             self.battlers = battle.b
             self.start_body = start_body if start_body is not None else start.body(battle.b, None, battle)
         else:
             self.battlers = battlers.from_records(bootstrap, partners)
             self.start_body = start_body if start_body is not None else start.body(self.battlers)
         self.rounds = rounds
+        self.draws = random.Random(bytes(bootstrap))        # what choose() draws with
         self.t = 0.0
         self.clock = None
         self.step = 0
@@ -158,6 +161,11 @@ class Server:
     def sent(self, slot):
         out, self.out[slot] = self.out[slot], []
         return out
+
+    def choose(self, slot):
+        """-> (move, position, the boss's move, its position) for the player at `slot`, one the host plays itself."""
+        from raidbattle import choice
+        return choice.choose(self.battle, slot, self.draws)
 
     # --- messages ----------------------------------------------------------------------------
 
@@ -354,7 +362,7 @@ class Server:
         """A raid action (0x18c92a8): with a shield first, message 0x47 to every slot and the battle timer
         paused until every slot answered; then the actions as a slot-1 round, the timer resumed; then the
         round's next step, the list cleared and the 0x47 pairs erased."""
-        from raidbattle import rounds
+        from raidbattle import lenient, rounds
         shield = words[0][0] == 1
         if shield:
             step = self._send(PAUSE, SLOTS)
@@ -363,7 +371,7 @@ class Server:
             while not all(self._answered(s, PAUSE, step) for s in SLOTS):
                 yield
             yield
-        body, won = rounds.raid_round(self.battle, words)
+        body, won = lenient.served(rounds.raid_round, self.battle, words)
         self.timer.resume()
         self.round += 1
         self._send(ROUND, SLOTS, body)
@@ -377,8 +385,8 @@ class Server:
 
     def _revive(self, slot):
         """A fainted slot's revive (message 0x23) to every slot, built like a round."""
-        from raidbattle import rounds
-        body = rounds.revive(self.battle, slot)
+        from raidbattle import lenient, rounds
+        body = lenient.served(rounds.revive, self.battle, slot)
         self.round += 1
         self._send(REVIVE, SLOTS, body)
         return

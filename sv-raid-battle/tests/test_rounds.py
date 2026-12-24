@@ -23,7 +23,7 @@ def test_first_rounds_are_equal_or_refused():
     for case in CASES:
         n = case["sizes"]
         battle = battlers.battle(unpack(case["bootstrap"], n["bootstrap"]), [unpack(p, n["partner"]) for p in case["partners"]])
-        command = unpack(case["command"], 0x100)
+        command = unpack(case["command"], rounds.COMMAND)
         try:
             got, _ = rounds.build(battle, command[0x19], command)
         except Unsupported:
@@ -43,7 +43,7 @@ def test_round_runs_in_sand_are_equal():
         n = case["sizes"]
         battle = battlers.battle(unpack(case["bootstrap"], n["bootstrap"]), [unpack(p, n["partner"]) for p in case["partners"]])
         for c, want in zip(case["commands"], case["rounds"]):
-            command = unpack(c, 0x100)
+            command = unpack(c, rounds.COMMAND)
             got, _ = rounds.build(battle, command[0x19], command)
             assert got == unpack(want, rounds.BODY), case["file"]
         assert "sand" in battle.field, case["file"]
@@ -60,7 +60,7 @@ def test_round_runs_with_speed_ties_are_equal():
         n = case["sizes"]
         battle = battlers.battle(unpack(case["bootstrap"], n["bootstrap"]), [unpack(p, n["partner"]) for p in case["partners"]])
         for c, want in zip(case["commands"], case["rounds"]):
-            command = unpack(c, 0x100)
+            command = unpack(c, rounds.COMMAND)
             got, _ = rounds.build(battle, command[0x19], command)
             assert got == unpack(want, rounds.BODY), case["file"]
     assert sum(len(c["rounds"]) for c in TIES) >= 130
@@ -82,8 +82,24 @@ def test_round_runs_with_raid_actions_are_equal():
             elif "raid" in item:
                 got, _ = rounds.raid_round(battle, [tuple(w) for w in item["raid"]])
             else:
-                command = unpack(item["command"], 0x100)
+                command = unpack(item["command"], rounds.COMMAND)
                 got, _ = rounds.build(battle, command[0x19], command)
             assert got == unpack(item["round"], rounds.BODY), case["file"]
     assert sum(1 for c in RAIDS for r in c["rounds"] if "raid" in r) >= 1
     assert sum(1 for c in RAIDS for r in c["rounds"] if "revive" in r) >= 10
+
+
+def test_a_command_with_no_body_builds_an_empty_round():
+    """A shield raised over an open menu: the console closes it and answers with a bare header. The round has no action and
+    does not count towards the turn's end."""
+    from raidbattle import queue
+    case = CASES[0]
+    battle = battlers.battle(unpack(case["bootstrap"], case["sizes"]["bootstrap"]),
+                             [unpack(p, case["sizes"]["partner"]) for p in case["partners"]])
+    bare = bytes([6]) + bytes(0x1F)
+    turns = battle.turns
+    got, _ = rounds.build(battle, 0, bare)
+    assert len(got) == rounds.BODY and battle.turns == turns and not any(got[0x230:0x235])
+    size = int.from_bytes(got[0x238:0x23C], "little")
+    codes = [code for code, _ in queue.decode(got[0x23C:0x23C + size])]
+    assert 0x75 not in codes and 0xC9 not in codes

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pokeldn import gen9
 
 PARTY_RECORD = 0x158
+TYPE_NONE = 19                      # no Tera type override
 SLOT = {1: 0, 2: 1, 3: 2, 4: 3, 5: 4}
 BOSS = 2
 
@@ -30,10 +31,31 @@ class Battler:
     gender: int = 2         # 0 male, 1 female, 2 none
     suppressed: int = 0     # the ability a raid action suppressed (ability is then 0)
     pp: list = None         # the PP each move has left
+    nature: int = 0         # the nature its Berries go by
+    tera: int = 0           # its Tera type's id, the override when it has one
+    forms: tuple = ()       # Minior's stats in its Meteor form, then in its Core form
+    born: int = 0           # the form it entered the raid in
+    shapes: dict = None     # form -> its stats, for a species whose form changes them in battle
+    first: int = 0          # the ability its Terastallization replaced
+
+    gas = ()                # the standing Neutralizing Gases, one list the whole battle shares
 
     @property
     def speed(self):
         return self.stats[3]
+
+
+NEUTRALIZING_GAS, ABILITY_SHIELD = 256, 1881
+# Showdown abilities.ts, flag cantsuppress
+CANT_SUPPRESS = frozenset((121, 161, 176, 197, 208, 209, 210, 211, 213, 225, 241, 248, 266, 267, 278, 307))
+
+
+def _acting(b):
+    """The ability that acts: 0 under a Neutralizing Gas. `own` is the one the battler has all the same."""
+    return 0 if b.gas and b.own not in CANT_SUPPRESS and b.own != NEUTRALIZING_GAS and b.item != ABILITY_SHIELD else b.own
+
+
+Battler.ability = property(_acting, lambda b, ability: setattr(b, "own", ability))
 
 
 def from_records(bootstrap, partners):
@@ -45,21 +67,39 @@ def from_records(bootstrap, partners):
         f = gen9.read(gen9.decrypt(bytes(records[slot])))
         out[battler] = Battler(battler, f["species"], f["form"], f["level"], f["ability"], f["held_item"],
                                tuple(f["stats"]), f["current_hp"], tuple(f["moves"]), gender=f["gender"],
-                               pp=list(f["move_pp"]))
+                               pp=list(f["move_pp"]), nature=f["nature"], tera=f["tera_type_original"] if
+                               f["tera_type_override"] == TYPE_NONE else f["tera_type_override"])
+        if f["species"] == MINIOR:
+            out[battler].forms, out[battler].born = tuple(form_stats(f, form) for form in (0, 7)), f["form"]
+        for form in SHAPES.get(f["species"], ()):
+            out[battler].shapes = {**(out[battler].shapes or {}), form: form_stats(f, form)}
     return out
 
 
-TYPE_NONE = 19
+MINIOR, EISCUE, OGERPON, TERAPAGOS = 774, 875, 1017, 1024
+SHAPES = {EISCUE: (0, 1), OGERPON: tuple(range(8)), TERAPAGOS: (0, 1, 2)}
+
+
+def form_stats(f, form):
+    """The six stats a record's Pokemon has in another of its forms (IVs trained in Hyper Training count as 31)."""
+    from pokeldn.sv import raid_encounter
+    trained = [f["hyper_train"] >> bit & 1 for bit in (0, 1, 2, 5, 3, 4)]
+    ivs = [31 if t else f["ivs"][i] for i, t in enumerate(trained)]
+    return raid_encounter.stats(raid_encounter.personal(f["species"], form)[0], ivs, f["level"], f["stat_nature"], f["evs"])
+
+
+STELLAR = 99
 DEFAULT_LIMIT = 300                 # seconds, with raidTimeData inactive (pokeldn docs/sv_raid.md, The battle bootstrap)
 MULTITYPE, RKS_SYSTEM = 121, 225
 
 
-def battle(bootstrap, partners):
+def battle(bootstrap, partners, lenient=False):
     """-> a rounds.Battle at the start: the battlers, the generator seeded with the RaidPoint's randSeed
     (pokeldn docs/sv_raid.md, The battle's random numbers), each battler's types and the boss's Tera type."""
     import struct
     from pokeldn.sv import raid_encounter
     from raidbattle import rng, rounds
+    from raidbattle import items
     b = from_records(bootstrap, partners)
     seed = struct.unpack_from("<Q", bootstrap, 5 * PARTY_RECORD + 0x3D8)[0]
     try:
@@ -69,26 +109,18 @@ def battle(bootstrap, partners):
         from raidbattle.server import Unsupported
         raise Unsupported(f"species {e} has no personal entry") from None
     for i, x in b.items():
-        if x.ability in (MULTITYPE, RKS_SYSTEM):    # Showdown: the type follows the plate or memory held
-            if {"onPlate", "onMemory"} & set(rounds.ITEMS.get(str(x.item)) or ()):
-                from raidbattle.server import Unsupported
-                raise Unsupported(f"battler {i} holds a type item")
-            types[i] = ["Normal"]
-    boss = gen9.read(gen9.decrypt(bytes(bootstrap[4 * PARTY_RECORD:5 * PARTY_RECORD])))
-    tera = boss["tera_type_override"] if boss["tera_type_override"] != TYPE_NONE else boss["tera_type_original"]
+        if (x.ability, x.species) in ((MULTITYPE, 493), (RKS_SYSTEM, 773)):    # Showdown: the type follows the plate or memory held
+            types[i] = [items.plate(x.item) if x.species == 493 else "Normal"]
     from raidbattle import start
-    battle = rounds.Battle(b, rng.Random(seed), types, rounds.TYPES[tera])
+    battle = rounds.Battle(b, rng.Random(seed), types, "Stellar" if b[rounds.BOSS].tera == STELLAR else rounds.TYPES[b[rounds.BOSS].tera])
+    battle.lenient = lenient
+    battle.tera_types = {i: "Stellar" if x.tera == STELLAR else rounds.TYPES[x.tera] for i, x in b.items()
+                         if i != rounds.BOSS and (x.tera == STELLAR or x.tera < len(rounds.TYPES))}
     profile = struct.unpack_from("<37I", bootstrap, 5 * PARTY_RECORD + 0x4C)
     battle.hp[rounds.BOSS] = battle.full[rounds.BOSS] = b[rounds.BOSS].stats[0] * profile[0] // 100
     active, game_limit = struct.unpack_from("<2I", bootstrap, 5 * PARTY_RECORD + 0x30)
     from raidbattle import raid
     battle.raid = raid.Raid(profile, game_limit if active else DEFAULT_LIMIT)
     start.body(b, battle.stages, battle)
-    boss = b[rounds.BOSS]
-    if boss.transformed:                    # Showdown transformInto: the copied stats but HP, moves at 5 PP, types
-        source = b[boss.transformed]
-        boss.stats = (boss.stats[0],) + tuple(source.stats[1:])
-        boss.moves, boss.pp = source.moves, [5 if m else 0 for m in source.moves]
-        battle.types[rounds.BOSS] = list(battle.types[source.id])
-        battle.stages[rounds.BOSS] = list(battle.stages[source.id])
+    battle.lenient = False
     return battle

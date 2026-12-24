@@ -59,6 +59,8 @@ class Raid:
         for i, (action, timing, value, move) in enumerate(self.extras):
             if not action or not timing or self.fired[i]:
                 continue
+            if action == MOVE and BOSS in battle.locked:
+                continue                    # held back while Outrage, Uproar or Rollout runs
             if timed:
                 if timing == BY_TIME and by_time(value):
                     push(EXTRA, i)
@@ -89,12 +91,13 @@ class Raid:
             self.double = True
         return True
 
-    def damage(self, dmg):
-        """A hit on the shielded boss: `shield_percent` of the damage, rounded up from half (players who
-        Terastallized are refused before)."""
-        if self.state != 1 or not self.shield_percent:
+    def damage(self, dmg, tera=None, move_type=None):
+        """A hit on the shielded boss: `shield_percent` of the damage, rounded up from half; from a user
+        Terastallized into `tera`, the profile's percent for a move of that type or for another."""
+        percent = self.shield_percent if tera is None else self.tera_same if move_type == tera else self.tera_other
+        if self.state != 1 or not percent:
             return dmg
-        p = self.shield_percent * dmg
+        p = percent * dmg
         return p // 100 + (p % 100 > 49)
 
 

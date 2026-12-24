@@ -7,4 +7,4 @@ CHART = json.load(open(os.path.join(os.path.dirname(__file__), "data", "typechar
 
 
 def multiplier(attacking, defending):
-    return CHART[defending][attacking]
+    return 1 if attacking == "???" else CHART[defending][attacking]

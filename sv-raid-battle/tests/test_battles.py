@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import POKELDN, HERE
+from conftest import POKELDN
 
 CASES = json.loads((Path(__file__).parent / "data" / "battles.json").read_text())
 
@@ -47,7 +47,11 @@ def test_a_whole_battle_equals_the_oracle(case):
     from pokeldn.sv import raid_battle as rb
     from raidbattle.server import Server
     boot = bytes.fromhex(case["bootstrap"])
-    battle = rb.RaidBattle(Server, boot, partners=[bytes.fromhex(p) for p in case["partners"]])
+
+    class FirstMoves(Server):                       # the recorded battles: the host's own slots use their first moves
+        choose = property()
+
+    battle = rb.RaidBattle(FirstMoves, boot, partners=[bytes.fromhex(p) for p in case["partners"]])
     got = []
     console(battle, boot, random.Random(case["seed"]), got)
     want = [[t, x, bytes.fromhex(h) + bytes(n - len(h) // 2)] for t, x, h, n in case["frames"]]

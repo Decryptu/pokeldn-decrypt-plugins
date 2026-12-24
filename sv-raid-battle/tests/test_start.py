@@ -2,7 +2,6 @@
 import json
 from pathlib import Path
 
-import pytest
 
 from conftest import POKELDN
 import sys
@@ -17,10 +16,10 @@ def test_every_start_is_equal_or_refused():
     equal = 0
     for case in STARTS:
         try:
-            got = start.body(battlers.from_records(bytes.fromhex(case["bootstrap"]),
-                                                   [bytes.fromhex(p) for p in case["partners"]]))
+            battle = battlers.battle(bytes.fromhex(case["bootstrap"]), [bytes.fromhex(p) for p in case["partners"]])
+            got = start.body(battle.b, battle=battle)
         except Unsupported:
             continue
         assert got.hex() == case["start"]
         equal += 1
-    assert equal >= 70
+    assert equal == len(STARTS)

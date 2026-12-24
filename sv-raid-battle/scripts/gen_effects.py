@@ -25,7 +25,7 @@ def type_boosts(path):
     out = {}
     for body in parts[2::2]:
         num = re.search(r"\n\t\tnum: (-?\d+)", body)
-        rule = re.search(r"\n\t\tonBasePower\(basePower, user, target, move\) \{\n\t\t\tif \(move\.type === '(\w+)'\) \{"
+        rule = re.search(r"\n\t\tonBasePower\(basePower, user, target, move\) \{\n\t\t\tif \((?:move && )?move\.type === '(\w+)'\) \{"
                          r"\n\t\t\t\treturn this\.chainModify\(\[4915, 4096\]\);\n\t\t\t\}\n\t\t\},", body)
         if num and rule:
             out[num.group(1)] = rule.group(1)
