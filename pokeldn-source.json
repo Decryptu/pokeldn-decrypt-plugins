@@ -17,6 +17,19 @@
       "icon": "https://raw.githubusercontent.com/Decryptu/pokeldn-decrypt-plugins/main/emerald-swap/icon.png"
     },
     {
+      "id": "ruby-sapphire-swap",
+      "name": "Ruby & Sapphire swap",
+      "version": "1.0.0",
+      "description": "Streams your own Ruby or Sapphire ROM into a running FireRed or LeafGreen over Mystery Gift. Nothing is installed on the console; it lasts until the game is closed.",
+      "author": "Decryptu",
+      "api": "1.13",
+      "download": "https://github.com/Decryptu/pokeldn-decrypt-plugins/releases/download/ruby-sapphire-swap-1.0.0/ruby-sapphire-swap-1.0.0.pokeplugin",
+      "sha256": "cb1073e001ad6f0370921e625b7fd7e51827359447046b2a324cc610129680ea",
+      "size": 7672678,
+      "homepage": "https://github.com/Decryptu/pokeldn-decrypt-plugins/tree/main/ruby-sapphire-swap",
+      "icon": "https://raw.githubusercontent.com/Decryptu/pokeldn-decrypt-plugins/main/ruby-sapphire-swap/icon.png"
+    },
+    {
       "id": "sv-raid-battle",
       "name": "Tera Raid battle server",
       "version": "1.0.0",
