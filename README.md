@@ -22,7 +22,7 @@ be dropped on the Plugins page.
 
 ## Publishing a version
 
-Raise `version` in the plugin's `plugin.toml`, then
+Raise `version` in the plugin's `plugin.toml`, commit and push, then
 
     sh tools/publish.sh sv-raid-battle
 
