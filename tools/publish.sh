@@ -24,5 +24,5 @@ cd "$root"
     --icon "https://raw.githubusercontent.com/Decryptu/pokeldn-decrypt-plugins/main/$folder/icon.png"
 if [ "${PUBLISH:-1}" = 1 ]; then
     gh release create "$tag" "dist/$file" --title "$tag" --notes "$folder ${tag##*-}" \
-        -R Decryptu/pokeldn-decrypt-plugins
+        -R Decryptu/pokeldn-decrypt-plugins --target "$(git rev-parse HEAD)"
 fi
