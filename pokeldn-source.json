@@ -19,27 +19,28 @@
     {
       "id": "ruby-sapphire-swap",
       "name": "Ruby & Sapphire swap",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "Streams your own Ruby or Sapphire ROM into a running FireRed or LeafGreen over Mystery Gift. Nothing is installed on the console; it lasts until the game is closed.",
       "author": "Decryptu",
       "api": "1.13",
-      "download": "https://github.com/Decryptu/pokeldn-decrypt-plugins/releases/download/ruby-sapphire-swap-1.0.0/ruby-sapphire-swap-1.0.0.pokeplugin",
-      "sha256": "cb1073e001ad6f0370921e625b7fd7e51827359447046b2a324cc610129680ea",
-      "size": 7672678,
+      "download": "https://github.com/Decryptu/pokeldn-decrypt-plugins/releases/download/ruby-sapphire-swap-1.0.1/ruby-sapphire-swap-1.0.1.pokeplugin",
+      "sha256": "a5e1cee41559a6c3e81af9c5b9ea62463da792ad65bcfb457f0dbe013861123b",
+      "size": 7672747,
       "homepage": "https://github.com/Decryptu/pokeldn-decrypt-plugins/tree/main/ruby-sapphire-swap",
       "icon": "https://raw.githubusercontent.com/Decryptu/pokeldn-decrypt-plugins/main/ruby-sapphire-swap/icon.png"
     },
     {
       "id": "sv-raid-battle",
       "name": "Tera Raid battle server",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "Serves a Scarlet / Violet Tera Raid battle from the host, so the console and your Pokemon fight one battle.",
       "author": "Decryptu",
       "api": "1.15",
-      "download": "https://github.com/Decryptu/pokeldn-decrypt-plugins/releases/download/sv-raid-battle-1.0.0/sv-raid-battle-1.0.0.pokeplugin",
-      "sha256": "2f454738b8023b3e193718b22191e2a6a91e4c706d66b87c4444fede13ac165a",
-      "size": 191451,
-      "homepage": "https://github.com/Decryptu/pokeldn-decrypt-plugins"
+      "download": "https://github.com/Decryptu/pokeldn-decrypt-plugins/releases/download/sv-raid-battle-1.0.1/sv-raid-battle-1.0.1.pokeplugin",
+      "sha256": "1c61cbfff257bd13e1131609afaa232e4a06f1c07d1112fbec0dd8780da3810c",
+      "size": 192049,
+      "homepage": "https://github.com/Decryptu/pokeldn-decrypt-plugins",
+      "icon": "https://raw.githubusercontent.com/Decryptu/pokeldn-decrypt-plugins/main/sv-raid-battle/icon.png"
     }
   ]
 }
