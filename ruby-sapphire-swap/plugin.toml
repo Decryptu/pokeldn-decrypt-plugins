@@ -1,0 +1,10 @@
+id = "ruby-sapphire-swap"
+name = "Ruby & Sapphire swap"
+description = "Streams your own Ruby or Sapphire ROM into a running FireRed or LeafGreen over Mystery Gift. Nothing is installed on the console; it lasts until the game is closed."
+version = "1.0.0"
+author = "Decryptu"
+homepage = "https://github.com/Decryptu/pokeldn-decrypt-plugins/tree/main/ruby-sapphire-swap"
+api = "1.13"
+icon = "icon.png"
+library = "Ruby and Sapphire swap"
+exclude = ["tests", "tools"]

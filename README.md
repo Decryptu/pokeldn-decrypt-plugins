@@ -7,6 +7,7 @@ Plugins for [pokeldn](https://github.com/Decryptu/pokeldn), one folder each, and
 |---|---|---|
 | `sv-raid-battle` | Tera Raid battle server | serves a Scarlet / Violet Tera Raid battle from the host, so the console and the program's Pokemon fight one battle |
 | `emerald-swap` | Emerald swap | streams the player's own Emerald ROM into a running FireRed or LeafGreen over Mystery Gift |
+| `ruby-sapphire-swap` | Ruby & Sapphire swap | streams the player's own Ruby or Sapphire ROM into a running FireRed or LeafGreen over Mystery Gift |
 
 ## Installing
 
